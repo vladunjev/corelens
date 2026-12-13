@@ -647,6 +647,60 @@
   const rnums = c => { const r = c.rate; const st = (r.stepList || []).map(x => stepLab(x).toLowerCase() + ': ' + esc(x.why.split(':')[0])).join(' · ');
     return (r.basis === 'his' ? `expert rank ${r.band} (${date(r.his.date)})` : `${esc(bm(r).l)} ${fmtM(bm(r))} → band ${r.band}`) + (c.tier && c.tier.n ? ` · Tier ${c.tier.n} deposit` : '') + (st ? ' · ' + st : ''); };
   const sizeOf = c => c.cap >= 5000 ? 'large' : c.cap >= 500 ? 'mid' : 'small';
+  /* ---------- ratings intro: lead line, scale legend, one card per company type, short notes ---------- */
+  const SCALE = [[3, 'Cheap'], [4, 'Slightly cheap'], [5, 'Fairly valued'], [6, 'Slightly expensive'], [7, 'Expensive'], [8, 'Avoid']];
+  function ratingsIntro(rated, others) {
+    const og = c => c.com === 'Oil' || c.com === 'Gas';
+    const cnt = fn => rated.filter(fn).length;
+    const maxN = Math.max(1, ...SCALE.map(([v]) => cnt(c => c.rating === v)));
+    const scale = SCALE.map(([v, w]) => { const k = cnt(c => c.rating === v), col = ratingColor(v);
+      return `<li>${rate(v)}<b>${w}</b><span class="ri-bar" aria-hidden="true"><i style="width:${Math.round(100 * k / maxN)}%;background:${col.bg}"></i></span><small>${n(k, 'company', 'companies')}</small></li>`; }).join('');
+    const TYPES_M = [
+      ['Producers', 'Mines already producing', cnt(c => c.type === 'Producer' && !og(c)),
+        `${term('ev', 'Enterprise value')} against the value of its ${term('reserve', 'reserves')}`, 'at today\'s metal prices', '≈1.3×',
+        'Counts only metal already proven to be mineable at a profit.'],
+      ['Developers', 'Building, or about to build, a first mine', cnt(c => c.type === 'Developer'),
+        `${term('ffp', 'Fully funded price')} against the project's ${term('npv', 'value')}`, 'at today\'s metal price', '≈1.3×',
+        'Adds the build cost still to be paid, because shareholders will fund it.'],
+      ['Explorers', 'Drilling to find and define a deposit', cnt(c => c.type === 'Explorer'),
+        `Same as developers, <em>only once an economic ${term('study', 'study')} exists</em>`, 'using the study case nearest today\'s prices', '≈1.3×',
+        'A discovery has no value until a study shows it can be mined at a profit.'],
+      ['Royalty companies', 'Paid a share of other companies\' mines', cnt(c => c.type === 'Royalty' && !og(c)),
+        `${term('ev', 'Enterprise value')} against yearly ${term('cashflow', 'cash flow')}`, 'from the company\'s own multi-year outlook where it publishes one (so royalties on mines being built count, discounted 5% a year), otherwise the last 12 months', '≈17×',
+        `Where payments step down by contract: against what the streams will pay over their terms, less ten years of overhead (${term('evnav', 'fair ≈1.2×')}).`],
+      ['Oil & gas producers', 'Wells and fields already producing', cnt(c => c.type === 'Producer' && og(c)),
+        `${term('ev', 'Enterprise value')} against the company's own reserves report`, 'discounted at 10%, the rate the oil and gas market uses', '≈1.3×',
+        'Uses the independent reserves report the company must publish each year.'],
+      ['Oil & gas royalty', 'Paid a share of other companies\' wells', cnt(c => c.type === 'Royalty' && og(c)),
+        `${term('ev', 'Enterprise value')} against the latest quarter's cash flow`, 'times four, for a yearly rate', '≈17×',
+        'Uses the newest quarter, because oil and gas income moves fast.'],
+      ['Holding companies', 'Own shares in other mining companies', cnt(c => c.type === 'Holding'),
+        `Market value against ${term('nav', 'net asset value')}`, 'what its holdings are worth, less what it owes', '≈1.3×',
+        'Values what the company owns, not what it earns.']];
+    const cards = TYPES_M.filter(t => t[2]).map(([h, who, k, what, how, fair, diff]) => `<article class="ri-type">
+      <header><h3>${h}</h3><small>${n(k, 'rated', 'rated')}</small></header><p class="ri-who">${who}</p>
+      <p class="ri-what">${what}</p><p class="ri-how">${how}</p>
+      <p class="ri-diff"><i>Key difference</i>${diff}</p><p class="ri-fair"><i>Fair price</i><b>${fair}</b></p></article>`).join('');
+    const asOf = window.CL_RAW && window.CL_RAW.pricesAsOf;
+    const notes = [
+      ['Data', 'Only the market price and each company\'s latest reported figures.'],
+      ['Prices', asOf ? `Refreshed every weekend. Latest: close of <b>${date(asOf)}</b>. Each company page shows its own price date.` : 'Share prices from the close of 8 December 2026.'],
+      ['Tiers', `Explorers and developers also show a ${term('tier', 'deposit-size tier')}. It is a label, not a penalty.`],
+      ['Not rated', `${others ? `<b>${others} ${others === 1 ? 'company' : 'companies'}</b>` : 'Companies'} with no study, a study too old to trust, or a business the method can't measure. Each page says why.`],
+      ['Suspended', 'A rating is paused while the company\'s country is in limbo.'],
+      ['Ceiling', 'Nothing rates better than 3 while gold, silver and copper sit at a cyclical high.']];
+    return `<div class="view-head"><h1>Ratings</h1><p class="ri-lead">Every ${term('rating', 'rating')} answers one question: <b>is the share price low or high compared with what the company is worth?</b> Lower is better.</p></div>
+    <section class="ri" aria-label="How ratings work">
+      <div class="panel ri-scale"><h2>The scale</h2>
+        <ol class="ri-steps"><li><b>1</b><span><b>Price against value</b> sets a ${term('band', 'starting band')}. A fair price starts at 5. It takes a big gap, roughly a doubling, to move one step.</span></li>
+          <li><b>2</b><span><b>Each open doubt</b>, such as funding, a weak study or the country, adds one step; a serious one adds two. The strongest producers with no doubts earn one step back.</span></li></ol>
+        <ul class="ri-legend">${scale}</ul></div>
+      <div class="panel ri-measure"><h2>What each type is measured on</h2><p class="sub">Same scale for all; the yardstick changes with the kind of business.</p>
+        <div class="ri-types">${cards}</div></div>
+      <ul class="ri-notes">${notes.map(([k, t]) => `<li><i>${k}</i><span>${t}</span></li>`).join('')}</ul>
+    </section>`;
+  }
+
   function renderRatings() {
     const f = state.ratings;
     const list = rated.filter(c => c.type === f.type && (!f.com.size || f.com.has(comGroup(c))) && (f.size === 'all' || sizeOf(c) === f.size));
@@ -673,7 +727,7 @@
           <td class="n">${c.cap == null ? NA : money(c.cap)}</td>${cols.slice(4, -1).map(([k]) => `<td class="n">${cell(c, k)}</td>`).join('')}<td>${rate(c.rating, 'sm')}</td></tr>`).join('')}</tbody></table></div></div>`;
     }
     const others = companies.length - rated.length;
-    $('#view-ratings').innerHTML = `${head('Ratings', `Every ${term('rating', 'rating')} follows the CoreLens method, built on a veteran resource investor's published approach: the gap between price and value sets a starting band (5 fairly valued, 4 slightly cheap, 6 slightly expensive, 7 and worse not worth owning; it takes roughly a doubling of price against value to move a step, so most companies sit between 4 and 6), then each open doubt costs one step. Explorers and developers also carry a deposit-size tier. Producers: enterprise value against the value of reserves at today's prices. Developers: the fully funded price against the project's value at today's metal price. Royalty companies: enterprise value against yearly cash flow, counting royalties on mines now being built where the company publishes a multi-year outlook (discounted 5% a year), otherwise the cash delivered over the last 12 months; where a company's streams step down by contract, enterprise value against what those streams will pay over their terms at today's prices (discounted 5% a year, less ten years of overhead), with about 1.2× as fair. Oil and gas producers: enterprise value against the company's own reserves report, discounted at 10% (the rate the market uses for oil and gas); oil and gas royalty companies: enterprise value against the latest quarter's cash flow at a yearly rate. Explorers: a discovery has no value until an economic study shows it can be mined at a profit, so only explorers with a study are rated, on the same fully funded price against study NPV as developers (using the study case nearest today's metal prices); explorers without a study, prospect generators and companies whose only study is too old to trust are not rated. A rating is suspended while a company's jurisdiction is in limbo. Every rating uses only the market price and each company's latest reported figures: share prices are ${window.CL_RAW && window.CL_RAW.pricesAsOf ? 'refreshed every weekend; the latest refresh used the close of ' + date(window.CL_RAW.pricesAsOf) + ' (each company page shows its own price date)' : 'the close of 8 December 2026 (9 December for the 35 companies added on 10 December)'}. Nothing rates better than 3 while gold, silver and copper are at a cyclical high.${others ? ` ${others} ${others === 1 ? 'company is' : 'companies are'} not rated.` : ''}`)}
+    $('#view-ratings').innerHTML = `${ratingsIntro(rated, others)}
       <div class="toggle lead" role="group" aria-label="Company type">${['Producer', 'Developer', 'Explorer', 'Royalty', 'Holding'].map(t => `<button data-rtype="${t}" aria-pressed="${f.type === t}">${PLURAL[t]}</button>`).join('')}</div>
       <div class="toolbar">
         <div class="chips" role="group" aria-label="Filter by commodity">${comChips('ratings.com', f.com)}</div>
