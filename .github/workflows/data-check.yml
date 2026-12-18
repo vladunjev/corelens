@@ -1,0 +1,24 @@
+name: Check company data
+on:
+  push:
+    branches: [main]
+    paths: ['companies.js', 'data.js', 'tools/check_data.py']
+  pull_request:
+    paths: ['companies.js', 'data.js', 'tools/check_data.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check every company record
+        run: python3 tools/check_data.py --out data-report.md
+      - name: Show the report on the run page
+        if: always()
+        run: cat data-report.md >> "$GITHUB_STEP_SUMMARY"
