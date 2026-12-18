@@ -66,6 +66,19 @@
   };
   try { const s = JSON.parse(localStorage.getItem('corelens.compare.v2')); if (Array.isArray(s) && s.length === 3) state.compare = s.map(x => byId[x] ? x : null); } catch (e) {}
   if (!state.compare.some(Boolean)) state.compare = ['newmont-corporation', 'barrick-mining-corporation', 'agnico-eagle-mines'].map(x => byId[x] ? x : null);
+  const VIEW_KEY = 'corelens.views.v1';
+  try {
+    const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null');
+    if (v) ['grid', 'ratings'].forEach(k => Object.entries(v[k] || {}).forEach(([f, x]) => {
+      if (!(f in state[k])) return;
+      if (state[k][f] instanceof Set) state[k][f] = new Set(Array.isArray(x) ? x : []);
+      else if (typeof x === typeof state[k][f]) state[k][f] = x;
+    }));
+  } catch (e) {}
+  const saveViews = () => { try {
+    const pack = o => Object.fromEntries(Object.entries(o).map(([f, x]) => [f, x instanceof Set ? [...x] : x]));
+    sessionStorage.setItem(VIEW_KEY, JSON.stringify({ grid: pack(state.grid), ratings: pack(state.ratings) }));
+  } catch (e) {} };
   const saveCompare = () => { try { localStorage.setItem('corelens.compare.v2', JSON.stringify(state.compare)); } catch (e) {} };
 
   /* ---------- formatting ---------- */
@@ -646,6 +659,35 @@
   const bm = r => r.fwd || r.measure;
   const rnums = c => { const r = c.rate; const st = (r.stepList || []).map(x => stepLab(x).toLowerCase() + ': ' + esc(x.why.split(':')[0])).join(' · ');
     return (r.basis === 'his' ? `expert rank ${r.band} (${date(r.his.date)})` : `${esc(bm(r).l)} ${fmtM(bm(r))} → band ${r.band}`) + (c.tier && c.tier.n ? ` · Tier ${c.tier.n} deposit` : '') + (st ? ' · ' + st : ''); };
+  /* ---------- four separate readings (plan 07) ---------- */
+  const meanDims = c => { const v = (c.dims || []).map(d => d.v).filter(x => x != null); return v.length ? { v: Math.round(v.reduce((a, b) => a + b, 0) / v.length), n: v.length, of: c.dims.length } : null; };
+  function peerValue(c) {
+    const r = c.rate; if (!r || r.basis === 'his' || !bm(r) || bm(r).v == null) return null;
+    const L = bm(r).l, peers = companies.filter(x => x.type === c.type && x.rate && x.rate.basis !== 'his' && bm(x.rate) && bm(x.rate).l === L && bm(x.rate).v != null);
+    if (peers.length < 3) return { L, v: bm(r), n: peers.length };
+    const vals = peers.map(x => bm(x.rate).v).sort((a, b) => a - b), med = vals[Math.floor(vals.length / 2)];
+    return { L, v: bm(r), n: peers.length, cheaper: peers.filter(x => bm(x.rate).v > bm(r).v).length, med };
+  }
+  const ev_high = (ok, total, diff, desc) => total > 0 && ok / total >= 0.5 && !diff && desc;
+  function evidence(c) {
+    const withV = c.figs.filter(f => f.v != null && f.v !== ''), chk = withV.filter(f => f.chk), ok = chk.filter(f => f.chk.s === 'ok' || f.chk.s === 'fixed').length;
+    const diff = chk.filter(f => f.chk.s === 'diff').length, desc = c.descCheck && c.descCheck.status !== 'flagged';
+    const level = ev_high(ok, withV.length, diff, desc) ? 'High' : ok >= 1 || desc ? 'Medium' : 'Low';
+    return { level, ok, diff, total: withV.length, desc, d: c.figCheck && c.figCheck.checked };
+  }
+  function readingsPanel(c) {
+    const r = c.rate, p = c.price, q = OG(c) ? null : meanDims(c), pv = peerValue(c), ev = evidence(c);
+    const LV = { High: 'var(--good, #4c9f6a)', Medium: '#e6c229', Low: 'var(--text-3)' };
+    const box = (h, big, col, body, when) => `<div class="rd"><h4>${h}</h4><b style="color:${col}">${big}</b><p>${body}</p><small>${when}</small></div>`;
+    return `<section class="panel span-12 readings"><h2>Four separate readings</h2>
+      <p class="sub">The rating is the overall view. The other three are kept apart so you can see what drives it, and each carries its own date. Missing evidence is shown as missing, never counted as a weakness.</p>
+      <div class="rd-grid">
+      ${box('Rating', r ? r.v + ' <small>of 10</small>' : 'Not rated', r ? ratingColor(r.v).bg : 'var(--text-3)', r ? esc(r.reading || '') + '. 1 is best, 5 a fair price.' : 'Not enough to set the price against yet; see the rating panel above.', p && p.date ? 'Share price at the close of ' + date(p.date) : '')}
+      ${box('Operating quality', q ? q.v + ' <small>/ 100</small>' : '—', q ? scoreCol(q.v) : 'var(--text-3)', q ? `${verdict(q.v)} against other ${PLURAL[c.type].toLowerCase()}: the average of ${q.n} ${q.n === 1 ? 'measure' : 'measures'} in the peer profile below${q.n < q.of ? ` (${q.of - q.n} more have no data yet)` : ''}.` : OG(c) ? 'Not built yet for oil and gas companies.' : 'No peer measures with data yet.', 'Reported figures to ' + date(c.source.date))}
+      ${box('Value against peers', pv && pv.cheaper != null ? fmtM(pv.v) : pv ? fmtM(pv.v) : '—', pv && pv.cheaper != null ? (pv.cheaper / (pv.n - 1 || 1) >= 0.5 ? 'rgb(66,153,245)' : 'rgb(238,98,96)') : 'var(--text-3)', pv && pv.cheaper != null ? `${esc(pv.L)}. Cheaper than ${pv.cheaper} of the other ${pv.n - 1} ${PLURAL[c.type].toLowerCase()} measured the same way (middle of the group: ${fmtM({ l: pv.L, v: pv.med })}).` : pv ? `${esc(pv.L)}. Too few ${PLURAL[c.type].toLowerCase()} are measured the same way to compare fairly.` : 'No price-against-value measure yet.', p && p.date ? 'Price of ' + date(p.date) + ', figures to ' + date(c.source.date) : '')}
+      ${box('Evidence', ev.level, LV[ev.level], `${ev.ok} of ${ev.total} key figures matched in the company's own filing${ev.diff ? `, ${ev.diff} differ` : ''}. Description ${ev.desc ? 'checked' : 'not yet checked'}${c.mgmt && c.mgmt.evidence ? `; management evidence ${esc(c.mgmt.evidence.toLowerCase())}` : ''}. Low evidence means less is confirmed, not that the company is weak.`, ev.d ? 'Checked ' + date(ev.d) : 'Not yet checked')}
+      </div></section>`;
+  }
   const sizeOf = c => c.cap >= 5000 ? 'large' : c.cap >= 500 ? 'mid' : 'small';
   /* ---------- ratings intro: lead line, scale legend, one card per company type, short notes ---------- */
   const SCALE = [[3, 'Cheap'], [4, 'Slightly cheap'], [5, 'Fairly valued'], [6, 'Slightly expensive'], [7, 'Expensive'], [8, 'Avoid']];
@@ -760,7 +802,7 @@
       </div>
       <div class="hgrid">${groups.map(x => `<section class="hgroup"><header>${x.head}</header><div class="tiles-grid">${x.l.sort(byName).map(tile).join('')}</div></section>`).join('')}</div>
       <p class="note">Crests show each company's ticker until its official logo is added.</p>`;
-    $('#gq').value = g.q; $('#gq').oninput = e => { g.q = e.target.value; updateGrid(); };
+    $('#gq').value = g.q; $('#gq').oninput = e => { g.q = e.target.value; updateGrid(); saveViews(); };
     updateGrid();
   }
   function updateGrid() {
@@ -817,7 +859,7 @@
         <a class="back" href="#companies">← All companies</a>
         <div class="co-main">${crest(c)}
           <div class="co-id"><p class="eyebrow">${COM[c.com].name} · ${c.type}</p><h1>${esc(c.name)}</h1>
-            <p class="co-meta">${esc(c.ticker || 'Ticker not recorded')}${p && p.last != null ? ` · Last ${p.last} ${esc(p.cur)}` : ''}${c.cap ? ' · Market cap ' + money(c.cap) : ''}</p>
+            <p class="co-meta">${esc(c.ticker || 'Ticker not recorded')}${p && p.last != null ? ` · Last ${p.last} ${esc(p.cur)}${p.date ? `, close of ${date(p.date)}` : ''}` : ''}${c.cap ? ' · Market cap ' + money(c.cap) : ''}</p>
             <p class="lede">${esc(c.desc)}</p>
             ${descCheck(c)}
             <div class="cta"><button class="btn primary" data-cmp="${c.id}" aria-pressed="${on}">${on ? 'In comparison' : 'Add to compare'}</button>${c.mines.length ? `<button class="btn" data-mine="${c.id}">Show on map</button>` : ''}</div></div>
@@ -825,6 +867,7 @@
         </div></div>
       <div class="grid">
         ${thesisPanel(c)}
+        ${readingsPanel(c)}
         ${plainSummary(c)}
         <section class="panel span-4"><h2>Potential</h2>
           ${r ? `<dl class="stats two">${r.basis === 'his' ? `<div><dt>Expert rank</dt><dd>${r.band} <small>${date(r.his.date)}</small></dd></div>
@@ -862,12 +905,13 @@
           ${c.propText ? `<details class="more"><summary>Property and land tenure, from the report</summary><blockquote class="quote">${esc(c.propText.text)}<cite>${esc(c.propText.src)}</cite></blockquote></details>` : ''}
         </section>
         <section class="panel span-12"><h2>Key figures</h2><p class="sub">${esc(c.asset || '')}</p>
+          ${p && p.date ? `<p class="note">Figures for the period to ${date(c.source.date)}. Market cap and the 52-week range use the share price at the close of ${date(p.date)}.</p>` : ''}
           ${figSummary(c)}<dl class="stats four">${c.figs.map(f => `<div><dt>${tl(f.l, f.t)}</dt><dd>${fig(f)}${f.src ? `<small class="fsrc">${esc(f.src)}</small>` : ''}${figChk(f)}</dd></div>`).join('')}
             <div><dt>${term('mcap', 'Market cap')}</dt><dd>${c.cap == null ? NA : money(c.cap)}</dd></div>
             ${p ? `<div><dt>52-week range</dt><dd>${p.lo != null ? num(p.lo) + '–' + num(p.hi) : NA} <small>${esc(p.cur || '')}</small></dd></div>` : ''}</dl></section>
         <section class="panel span-12"><h2>Sources</h2>
           <p class="sub">${esc(c.source.doc || 'Source not recorded')}${c.source.page && !/see /.test(c.source.page) ? ', page ' + esc(c.source.page) : ''}.</p>
-          <p class="note">Figures as of ${date(c.source.date)}, annualised where the period is shorter than a year. Share prices read from TradingView on ${/10 December/.test(c.descSrc || '') ? '9' : '8'} December 2026. ${c.source.verified === 'Yes' ? 'Checked against the source.' : 'Not yet checked a second time against the source.'}</p></section>
+          <p class="note">Figures as of ${date(c.source.date)}, annualised where the period is shorter than a year. ${p && p.date ? `Share price from the close of ${date(p.date)}.` : 'Share price date not recorded.'} ${c.source.verified === 'Yes' ? 'Checked against the source.' : 'Not yet checked a second time against the source.'}</p></section>
       </div>
       <nav class="pager" aria-label="Other ${PLURAL[c.type].toLowerCase()}"><a class="btn" href="${coHref(prev.id)}">← ${esc(prev.name)}</a><a class="btn" href="${coHref(next.id)}">${esc(next.name)} →</a></nav>`;
     radar($('#coRadar'), [{ c, col: SERIES[0] }]);
@@ -880,6 +924,7 @@
   }
 
   /* ---------- routing + events ---------- */
+  const scrollMem = {};
   const ROUTES = ['dashboard', 'companies', 'map', 'compare', 'ratings'];
   function route() {
     const hsh = decodeURIComponent(location.hash.slice(1)), co = hsh.startsWith('company-') ? byId[hsh.slice(8)] : null;
@@ -892,7 +937,10 @@
     if (r === 'map' && globe) globe.resize();
     if (r === 'dashboard' && mini) { mini.resize(); ratingChart($('#chRatings')); costCurve($('#chCurve')); }
     if (r === 'compare') drawCompareRadar();
-    if (state.route && state.route !== key) scrollTo(0, 0);
+    if (state.route && state.route !== key) {
+      scrollMem[state.route] = scrollY;
+      scrollTo(0, co ? 0 : scrollMem[key] || 0);
+    }
     state.route = key;
   }
   addEventListener('hashchange', route);
@@ -918,6 +966,7 @@
     else if (d.tsort) { const f = state.ratings; f.tdir = f.tsort === d.tsort ? -f.tdir : 1; f.tsort = d.tsort; renderRatings(); }
     else if (d.zoomsite) { const m = mines.find(x => x.id === state.map.sel); if (m) globe.flyTo(m.lon, m.lat, 14, 1300); }
     else if (d.back) { selectMine(null); globe.flyTo(-globe.rot[0], -globe.rot[1], Math.min(globe.k, 2.2), 1200); }
+    if (d.chip || d.ggroup || d.view || d.rtype || d.tsort) saveViews();
   });
   document.addEventListener('change', e => {
     const s = e.target.closest('[data-slot]');
@@ -927,6 +976,27 @@
     if (e.key === 'Escape') hideTip();
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.blk')) { e.preventDefault(); location.hash = coHref(e.target.dataset.open); }
   });
+  /* ---------- find a company from any page ---------- */
+  const jumpLabel = c => c.name + (c.ticker ? ' (' + c.ticker + ')' : '');
+  $('#jumplist').innerHTML = companies.slice().sort(byName).map(c => `<option value="${esc(jumpLabel(c))}"></option>`).join('');
+  function jumpFind(q) {
+    q = q.trim().toLowerCase(); if (!q) return null;
+    const sym = c => (c.ticker || '').toLowerCase(), bare = c => sym(c).split(':').pop();
+    return companies.find(c => jumpLabel(c).toLowerCase() === q)
+      || companies.find(c => sym(c) === q || bare(c) === q)
+      || companies.find(c => c.name.toLowerCase().startsWith(q))
+      || companies.find(c => (c.name + ' ' + sym(c)).toLowerCase().includes(q)) || null;
+  }
+  const jumpForm = $('.jump'), jumpIn = $('#jumpq');
+  const jumpGo = c => { jumpIn.value = ''; jumpForm.classList.remove('miss'); jumpIn.blur(); location.hash = coHref(c.id); };
+  jumpIn.addEventListener('input', () => { jumpForm.classList.remove('miss'); const c = companies.find(x => jumpLabel(x) === jumpIn.value); if (c) jumpGo(c); });
+  jumpForm.addEventListener('submit', e => { e.preventDefault(); const c = jumpFind(jumpIn.value); if (c) jumpGo(c); else if (jumpIn.value.trim()) { jumpForm.classList.add('miss'); toast('No company in CoreLens matches "' + jumpIn.value.trim() + '".'); } });
+  document.addEventListener('keydown', e => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target; if (t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    e.preventDefault(); jumpIn.focus();
+  });
+
   let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(route, 150); });
 
   /* ---------- boot ---------- */

@@ -3,7 +3,7 @@
   const RAW = window.CL_RAW;
   const COM = {
     Au: { name: 'Gold', z: 79 }, Ag: { name: 'Silver', z: 47 }, Cu: { name: 'Copper', z: 29 }, Zn: { name: 'Zinc', z: 30 },
-    Ni: { name: 'Nickel', z: 28 }, U: { name: 'Uranium', z: 92 }, REE: { name: 'Rare earths', z: '57+' }, W: { name: 'Tungsten', z: 74 }, Ti: { name: 'Rutile and graphite', z: 22 }, Fe: { name: 'Iron ore', z: 26 },
+    Ni: { name: 'Nickel', z: 28 }, U: { name: 'Uranium', z: 92 }, REE: { name: 'Rare earths', z: '57+' }, W: { name: 'Tungsten', z: 74 }, Ti: { name: 'Rutile and graphite', z: 22 }, Fe: { name: 'Iron ore', z: 26 }, Sn: { name: 'Tin', z: 50 }, Pt: { name: 'Platinum group metals', z: 78 },
     Oil: { name: 'Oil', z: '·' }, Gas: { name: 'Natural gas', z: '·' }, Div: { name: 'Diversified', z: '·' }
   };
   const KEY = Object.fromEntries(Object.entries(COM).map(([k, v]) => [v.name, k]));

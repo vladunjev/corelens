@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="#dashboard" aria-label="CoreLens, dashboard">
     <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
@@ -27,9 +28,14 @@
     <a href="#compare" data-route="compare">Compare</a>
     <a href="#ratings" data-route="ratings">Ratings</a>
   </nav>
+  <form class="jump" role="search" aria-label="Find a company">
+    <label for="jumpq" class="sr">Find a company by name or ticker</label>
+    <input id="jumpq" type="search" list="jumplist" placeholder="Find a company" title="Type a name or ticker. Press / on any page to jump here." autocomplete="off" spellcheck="false">
+    <datalist id="jumplist"></datalist>
+  </form>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <section id="view-dashboard" class="view" aria-label="Dashboard"></section>
   <section id="view-companies" class="view" aria-label="Companies" hidden></section>
   <section id="view-company" class="view" aria-label="Company page" hidden></section>
