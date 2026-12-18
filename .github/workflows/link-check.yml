@@ -1,0 +1,21 @@
+name: Check source links
+on:
+  schedule:
+    - cron: '30 6 * * 1'   # Mondays 07:30 Zagreb (winter time)
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check every link the site shows
+        run: python3 tools/check_links.py --out link-report.md
+      - name: Show the report on the run page
+        if: always()
+        run: cat link-report.md >> "$GITHUB_STEP_SUMMARY"

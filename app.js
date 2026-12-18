@@ -66,6 +66,19 @@
   };
   try { const s = JSON.parse(localStorage.getItem('corelens.compare.v2')); if (Array.isArray(s) && s.length === 3) state.compare = s.map(x => byId[x] ? x : null); } catch (e) {}
   if (!state.compare.some(Boolean)) state.compare = ['newmont-corporation', 'barrick-mining-corporation', 'agnico-eagle-mines'].map(x => byId[x] ? x : null);
+  const VIEW_KEY = 'corelens.views.v1';
+  try {
+    const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null');
+    if (v) ['grid', 'ratings'].forEach(k => Object.entries(v[k] || {}).forEach(([f, x]) => {
+      if (!(f in state[k])) return;
+      if (state[k][f] instanceof Set) state[k][f] = new Set(Array.isArray(x) ? x : []);
+      else if (typeof x === typeof state[k][f]) state[k][f] = x;
+    }));
+  } catch (e) {}
+  const saveViews = () => { try {
+    const pack = o => Object.fromEntries(Object.entries(o).map(([f, x]) => [f, x instanceof Set ? [...x] : x]));
+    sessionStorage.setItem(VIEW_KEY, JSON.stringify({ grid: pack(state.grid), ratings: pack(state.ratings) }));
+  } catch (e) {} };
   const saveCompare = () => { try { localStorage.setItem('corelens.compare.v2', JSON.stringify(state.compare)); } catch (e) {} };
 
   /* ---------- formatting ---------- */
@@ -760,7 +773,7 @@
       </div>
       <div class="hgrid">${groups.map(x => `<section class="hgroup"><header>${x.head}</header><div class="tiles-grid">${x.l.sort(byName).map(tile).join('')}</div></section>`).join('')}</div>
       <p class="note">Crests show each company's ticker until its official logo is added.</p>`;
-    $('#gq').value = g.q; $('#gq').oninput = e => { g.q = e.target.value; updateGrid(); };
+    $('#gq').value = g.q; $('#gq').oninput = e => { g.q = e.target.value; updateGrid(); saveViews(); };
     updateGrid();
   }
   function updateGrid() {
@@ -817,7 +830,7 @@
         <a class="back" href="#companies">← All companies</a>
         <div class="co-main">${crest(c)}
           <div class="co-id"><p class="eyebrow">${COM[c.com].name} · ${c.type}</p><h1>${esc(c.name)}</h1>
-            <p class="co-meta">${esc(c.ticker || 'Ticker not recorded')}${p && p.last != null ? ` · Last ${p.last} ${esc(p.cur)}` : ''}${c.cap ? ' · Market cap ' + money(c.cap) : ''}</p>
+            <p class="co-meta">${esc(c.ticker || 'Ticker not recorded')}${p && p.last != null ? ` · Last ${p.last} ${esc(p.cur)}${p.date ? `, close of ${date(p.date)}` : ''}` : ''}${c.cap ? ' · Market cap ' + money(c.cap) : ''}</p>
             <p class="lede">${esc(c.desc)}</p>
             ${descCheck(c)}
             <div class="cta"><button class="btn primary" data-cmp="${c.id}" aria-pressed="${on}">${on ? 'In comparison' : 'Add to compare'}</button>${c.mines.length ? `<button class="btn" data-mine="${c.id}">Show on map</button>` : ''}</div></div>
@@ -862,12 +875,13 @@
           ${c.propText ? `<details class="more"><summary>Property and land tenure, from the report</summary><blockquote class="quote">${esc(c.propText.text)}<cite>${esc(c.propText.src)}</cite></blockquote></details>` : ''}
         </section>
         <section class="panel span-12"><h2>Key figures</h2><p class="sub">${esc(c.asset || '')}</p>
+          ${p && p.date ? `<p class="note">Figures for the period to ${date(c.source.date)}. Market cap and the 52-week range use the share price at the close of ${date(p.date)}.</p>` : ''}
           ${figSummary(c)}<dl class="stats four">${c.figs.map(f => `<div><dt>${tl(f.l, f.t)}</dt><dd>${fig(f)}${f.src ? `<small class="fsrc">${esc(f.src)}</small>` : ''}${figChk(f)}</dd></div>`).join('')}
             <div><dt>${term('mcap', 'Market cap')}</dt><dd>${c.cap == null ? NA : money(c.cap)}</dd></div>
             ${p ? `<div><dt>52-week range</dt><dd>${p.lo != null ? num(p.lo) + '–' + num(p.hi) : NA} <small>${esc(p.cur || '')}</small></dd></div>` : ''}</dl></section>
         <section class="panel span-12"><h2>Sources</h2>
           <p class="sub">${esc(c.source.doc || 'Source not recorded')}${c.source.page && !/see /.test(c.source.page) ? ', page ' + esc(c.source.page) : ''}.</p>
-          <p class="note">Figures as of ${date(c.source.date)}, annualised where the period is shorter than a year. Share prices read from TradingView on ${/10 December/.test(c.descSrc || '') ? '9' : '8'} December 2026. ${c.source.verified === 'Yes' ? 'Checked against the source.' : 'Not yet checked a second time against the source.'}</p></section>
+          <p class="note">Figures as of ${date(c.source.date)}, annualised where the period is shorter than a year. ${p && p.date ? `Share price from the close of ${date(p.date)}.` : 'Share price date not recorded.'} ${c.source.verified === 'Yes' ? 'Checked against the source.' : 'Not yet checked a second time against the source.'}</p></section>
       </div>
       <nav class="pager" aria-label="Other ${PLURAL[c.type].toLowerCase()}"><a class="btn" href="${coHref(prev.id)}">← ${esc(prev.name)}</a><a class="btn" href="${coHref(next.id)}">${esc(next.name)} →</a></nav>`;
     radar($('#coRadar'), [{ c, col: SERIES[0] }]);
@@ -880,6 +894,7 @@
   }
 
   /* ---------- routing + events ---------- */
+  const scrollMem = {};
   const ROUTES = ['dashboard', 'companies', 'map', 'compare', 'ratings'];
   function route() {
     const hsh = decodeURIComponent(location.hash.slice(1)), co = hsh.startsWith('company-') ? byId[hsh.slice(8)] : null;
@@ -892,7 +907,10 @@
     if (r === 'map' && globe) globe.resize();
     if (r === 'dashboard' && mini) { mini.resize(); ratingChart($('#chRatings')); costCurve($('#chCurve')); }
     if (r === 'compare') drawCompareRadar();
-    if (state.route && state.route !== key) scrollTo(0, 0);
+    if (state.route && state.route !== key) {
+      scrollMem[state.route] = scrollY;
+      scrollTo(0, co ? 0 : scrollMem[key] || 0);
+    }
     state.route = key;
   }
   addEventListener('hashchange', route);
@@ -918,6 +936,7 @@
     else if (d.tsort) { const f = state.ratings; f.tdir = f.tsort === d.tsort ? -f.tdir : 1; f.tsort = d.tsort; renderRatings(); }
     else if (d.zoomsite) { const m = mines.find(x => x.id === state.map.sel); if (m) globe.flyTo(m.lon, m.lat, 14, 1300); }
     else if (d.back) { selectMine(null); globe.flyTo(-globe.rot[0], -globe.rot[1], Math.min(globe.k, 2.2), 1200); }
+    if (d.chip || d.ggroup || d.view || d.rtype || d.tsort) saveViews();
   });
   document.addEventListener('change', e => {
     const s = e.target.closest('[data-slot]');
@@ -927,6 +946,27 @@
     if (e.key === 'Escape') hideTip();
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.blk')) { e.preventDefault(); location.hash = coHref(e.target.dataset.open); }
   });
+  /* ---------- find a company from any page ---------- */
+  const jumpLabel = c => c.name + (c.ticker ? ' (' + c.ticker + ')' : '');
+  $('#jumplist').innerHTML = companies.slice().sort(byName).map(c => `<option value="${esc(jumpLabel(c))}"></option>`).join('');
+  function jumpFind(q) {
+    q = q.trim().toLowerCase(); if (!q) return null;
+    const sym = c => (c.ticker || '').toLowerCase(), bare = c => sym(c).split(':').pop();
+    return companies.find(c => jumpLabel(c).toLowerCase() === q)
+      || companies.find(c => sym(c) === q || bare(c) === q)
+      || companies.find(c => c.name.toLowerCase().startsWith(q))
+      || companies.find(c => (c.name + ' ' + sym(c)).toLowerCase().includes(q)) || null;
+  }
+  const jumpForm = $('.jump'), jumpIn = $('#jumpq');
+  const jumpGo = c => { jumpIn.value = ''; jumpForm.classList.remove('miss'); jumpIn.blur(); location.hash = coHref(c.id); };
+  jumpIn.addEventListener('input', () => { jumpForm.classList.remove('miss'); const c = companies.find(x => jumpLabel(x) === jumpIn.value); if (c) jumpGo(c); });
+  jumpForm.addEventListener('submit', e => { e.preventDefault(); const c = jumpFind(jumpIn.value); if (c) jumpGo(c); else if (jumpIn.value.trim()) { jumpForm.classList.add('miss'); toast('No company in CoreLens matches "' + jumpIn.value.trim() + '".'); } });
+  document.addEventListener('keydown', e => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target; if (t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    e.preventDefault(); jumpIn.focus();
+  });
+
   let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(route, 150); });
 
   /* ---------- boot ---------- */
