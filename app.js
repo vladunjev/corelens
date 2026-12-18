@@ -659,6 +659,35 @@
   const bm = r => r.fwd || r.measure;
   const rnums = c => { const r = c.rate; const st = (r.stepList || []).map(x => stepLab(x).toLowerCase() + ': ' + esc(x.why.split(':')[0])).join(' · ');
     return (r.basis === 'his' ? `expert rank ${r.band} (${date(r.his.date)})` : `${esc(bm(r).l)} ${fmtM(bm(r))} → band ${r.band}`) + (c.tier && c.tier.n ? ` · Tier ${c.tier.n} deposit` : '') + (st ? ' · ' + st : ''); };
+  /* ---------- four separate readings (plan 07) ---------- */
+  const meanDims = c => { const v = (c.dims || []).map(d => d.v).filter(x => x != null); return v.length ? { v: Math.round(v.reduce((a, b) => a + b, 0) / v.length), n: v.length, of: c.dims.length } : null; };
+  function peerValue(c) {
+    const r = c.rate; if (!r || r.basis === 'his' || !bm(r) || bm(r).v == null) return null;
+    const L = bm(r).l, peers = companies.filter(x => x.type === c.type && x.rate && x.rate.basis !== 'his' && bm(x.rate) && bm(x.rate).l === L && bm(x.rate).v != null);
+    if (peers.length < 3) return { L, v: bm(r), n: peers.length };
+    const vals = peers.map(x => bm(x.rate).v).sort((a, b) => a - b), med = vals[Math.floor(vals.length / 2)];
+    return { L, v: bm(r), n: peers.length, cheaper: peers.filter(x => bm(x.rate).v > bm(r).v).length, med };
+  }
+  const ev_high = (ok, total, diff, desc) => total > 0 && ok / total >= 0.5 && !diff && desc;
+  function evidence(c) {
+    const withV = c.figs.filter(f => f.v != null && f.v !== ''), chk = withV.filter(f => f.chk), ok = chk.filter(f => f.chk.s === 'ok' || f.chk.s === 'fixed').length;
+    const diff = chk.filter(f => f.chk.s === 'diff').length, desc = c.descCheck && c.descCheck.status !== 'flagged';
+    const level = ev_high(ok, withV.length, diff, desc) ? 'High' : ok >= 1 || desc ? 'Medium' : 'Low';
+    return { level, ok, diff, total: withV.length, desc, d: c.figCheck && c.figCheck.checked };
+  }
+  function readingsPanel(c) {
+    const r = c.rate, p = c.price, q = OG(c) ? null : meanDims(c), pv = peerValue(c), ev = evidence(c);
+    const LV = { High: 'var(--good, #4c9f6a)', Medium: '#e6c229', Low: 'var(--text-3)' };
+    const box = (h, big, col, body, when) => `<div class="rd"><h4>${h}</h4><b style="color:${col}">${big}</b><p>${body}</p><small>${when}</small></div>`;
+    return `<section class="panel span-12 readings"><h2>Four separate readings</h2>
+      <p class="sub">The rating is the overall view. The other three are kept apart so you can see what drives it, and each carries its own date. Missing evidence is shown as missing, never counted as a weakness.</p>
+      <div class="rd-grid">
+      ${box('Rating', r ? r.v + ' <small>of 10</small>' : 'Not rated', r ? ratingColor(r.v).bg : 'var(--text-3)', r ? esc(r.reading || '') + '. 1 is best, 5 a fair price.' : 'Not enough to set the price against yet; see the rating panel above.', p && p.date ? 'Share price at the close of ' + date(p.date) : '')}
+      ${box('Operating quality', q ? q.v + ' <small>/ 100</small>' : '—', q ? scoreCol(q.v) : 'var(--text-3)', q ? `${verdict(q.v)} against other ${PLURAL[c.type].toLowerCase()}: the average of ${q.n} ${q.n === 1 ? 'measure' : 'measures'} in the peer profile below${q.n < q.of ? ` (${q.of - q.n} more have no data yet)` : ''}.` : OG(c) ? 'Not built yet for oil and gas companies.' : 'No peer measures with data yet.', 'Reported figures to ' + date(c.source.date))}
+      ${box('Value against peers', pv && pv.cheaper != null ? fmtM(pv.v) : pv ? fmtM(pv.v) : '—', pv && pv.cheaper != null ? (pv.cheaper / (pv.n - 1 || 1) >= 0.5 ? 'rgb(66,153,245)' : 'rgb(238,98,96)') : 'var(--text-3)', pv && pv.cheaper != null ? `${esc(pv.L)}. Cheaper than ${pv.cheaper} of the other ${pv.n - 1} ${PLURAL[c.type].toLowerCase()} measured the same way (middle of the group: ${fmtM({ l: pv.L, v: pv.med })}).` : pv ? `${esc(pv.L)}. Too few ${PLURAL[c.type].toLowerCase()} are measured the same way to compare fairly.` : 'No price-against-value measure yet.', p && p.date ? 'Price of ' + date(p.date) + ', figures to ' + date(c.source.date) : '')}
+      ${box('Evidence', ev.level, LV[ev.level], `${ev.ok} of ${ev.total} key figures matched in the company's own filing${ev.diff ? `, ${ev.diff} differ` : ''}. Description ${ev.desc ? 'checked' : 'not yet checked'}${c.mgmt && c.mgmt.evidence ? `; management evidence ${esc(c.mgmt.evidence.toLowerCase())}` : ''}. Low evidence means less is confirmed, not that the company is weak.`, ev.d ? 'Checked ' + date(ev.d) : 'Not yet checked')}
+      </div></section>`;
+  }
   const sizeOf = c => c.cap >= 5000 ? 'large' : c.cap >= 500 ? 'mid' : 'small';
   /* ---------- ratings intro: lead line, scale legend, one card per company type, short notes ---------- */
   const SCALE = [[3, 'Cheap'], [4, 'Slightly cheap'], [5, 'Fairly valued'], [6, 'Slightly expensive'], [7, 'Expensive'], [8, 'Avoid']];
@@ -838,6 +867,7 @@
         </div></div>
       <div class="grid">
         ${thesisPanel(c)}
+        ${readingsPanel(c)}
         ${plainSummary(c)}
         <section class="panel span-4"><h2>Potential</h2>
           ${r ? `<dl class="stats two">${r.basis === 'his' ? `<div><dt>Expert rank</dt><dd>${r.band} <small>${date(r.his.date)}</small></dd></div>
